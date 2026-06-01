@@ -1,0 +1,174 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Sequence Diagram Generator — full stack
+#
+#  Services:
+#    frontend   — React SPA built with Vite, served by Nginx on :80
+#    backend    — FastAPI REST API on :8000
+#    worker     — Background task processor (same image as backend)
+#    postgres   — PostgreSQL 15
+#    rabbitmq   — RabbitMQ with management UI on :15672
+#    minio      — S3-compatible object storage, console on :9001
+#    plantuml   — PlantUML rendering server on :8080
+#
+#  Quick start:
+#    cp .env.example .env   # fill in secrets
+#    docker compose up --build
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Frontend ──────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # ── Backend API ───────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${APP_WORKERS:-2}
+    env_file: .env
+    ports:
+      - "8000:8000"       # exposed for direct access / debugging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # ── Worker ────────────────────────────────────────────────────────────────
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: python -m app.worker.main
+    env_file: .env
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app-net
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB:-diagrams}
+      POSTGRES_USER:     ${POSTGRES_USER:-diagrams}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-diagrams}
+    ports:
+      - "5432:5432"       # expose for local DB tools (TablePlus, DBeaver…)
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-diagrams}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # ── RabbitMQ ──────────────────────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5672:5672"       # AMQP
+      - "15672:15672"     # Management UI → http://localhost:15672
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # ── MinIO (S3) ────────────────────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER:     ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"       # S3 API
+      - "9001:9001"       # Console UI → http://localhost:9001
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - app-net
+
+  # Init container — creates the S3 bucket on first run
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+        mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin};
+        mc mb local/${S3_BUCKET_NAME:-diagrams} --ignore-existing;
+        mc anonymous set download local/${S3_BUCKET_NAME:-diagrams};
+        echo 'Bucket ready.';
+      "
+    networks:
+      - app-net
+
+  # ── PlantUML Server ───────────────────────────────────────────────────────
+  plantuml:
+    image: plantuml/plantuml-server:jetty
+    ports:
+      - "8080:8080"       # http://localhost:8080
+    restart: unless-stopped
+    networks:
+      - app-net
+
+# ─────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:
+  rabbitmq_data:
+  minio_data:
+
+networks:
+  app-net:
+    driver: bridge

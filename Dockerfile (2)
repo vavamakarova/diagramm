@@ -1,0 +1,72 @@
+import { useRef, useCallback } from 'react'
+import { callQwen } from './api'
+
+const RETRY_DELAYS = [5000, 15000, 45000]
+const MAX_RETRIES = 3
+
+/**
+ * Hook that manages async task processing with status updates and retry logic.
+ * Matches the worker flow described in the TZ:
+ *   queued → processing → generating → rendering → uploading → completed | failed
+ */
+export function useTaskProcessor(setTasks, setSelectedTask, configRef) {
+  const processing = useRef(new Set())
+
+  const updateTask = useCallback((taskId, patch) => {
+    setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, ...patch } : t)))
+    setSelectedTask(prev => (prev?.id === taskId ? { ...prev, ...patch } : prev))
+  }, [setTasks, setSelectedTask])
+
+  const processTask = useCallback(async (taskId, description, notation) => {
+    if (processing.current.has(taskId)) return
+    processing.current.add(taskId)
+
+    // processing
+    updateTask(taskId, { status: 'processing' })
+    await delay(350)
+
+    // generating — call AI
+    updateTask(taskId, { status: 'generating' })
+
+    let source = ''
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      try {
+        source = await callQwen(description, notation, configRef.current)
+        break
+      } catch (err) {
+        if (attempt === MAX_RETRIES - 1) {
+          updateTask(taskId, {
+            status: 'failed',
+            error_message: err.message || 'Неизвестная ошибка при генерации',
+          })
+          processing.current.delete(taskId)
+          return
+        }
+        await delay(RETRY_DELAYS[attempt])
+      }
+    }
+
+    // rendering
+    updateTask(taskId, { status: 'rendering' })
+    await delay(400)
+
+    // uploading (simulated — in production would upload to S3)
+    updateTask(taskId, { status: 'uploading' })
+    await delay(300)
+
+    // completed
+    updateTask(taskId, {
+      status: 'completed',
+      diagram_source: source,
+      completed_at: new Date().toISOString(),
+    })
+
+    processing.current.delete(taskId)
+  }, [updateTask, configRef])
+
+  return { processTask }
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}

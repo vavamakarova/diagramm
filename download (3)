@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sequence Diagram Generator</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23378ADD' stroke-width='2'><rect x='3' y='3' width='4' height='4' rx='1'/><rect x='17' y='3' width='4' height='4' rx='1'/><rect x='10' y='17' width='4' height='4' rx='1'/><path d='M5 7v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M12 13v4'/></svg>" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

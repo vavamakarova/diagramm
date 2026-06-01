@@ -1,0 +1,60 @@
+/**
+ * Calls any OpenAI-compatible API endpoint (Qwen, etc.)
+ * @param {string} description - task description
+ * @param {'plantuml'|'mermaid'} notation
+ * @param {{ baseUrl: string, apiKey: string, model: string }} config
+ * @returns {Promise<string>} diagram source code
+ */
+export async function callQwen(description, notation, config) {
+  const { baseUrl, apiKey, model } = config
+  if (!baseUrl || !apiKey || !model) {
+    throw new Error('Заполните все поля настроек API (URL, ключ, модель)')
+  }
+
+  const isPlantUML = notation === 'plantuml'
+
+  const systemPrompt = isPlantUML
+    ? `You are an expert UML diagram creator. Generate ONLY valid PlantUML sequence diagram code.
+Return ONLY the PlantUML code wrapped in @startuml and @enduml tags, nothing else.
+No explanation, no markdown code fences, no extra text.
+Use actors, participants, arrows (->, -->), notes, activation boxes as appropriate.
+Keep it clean, readable and accurate to the described system flow.`
+    : `You are an expert diagram creator. Generate ONLY valid Mermaid sequence diagram code.
+Return ONLY the code starting with "sequenceDiagram", nothing else.
+No explanation, no markdown code fences, no extra text.
+Use participants, arrows (->>, -->>), notes, loops, alt/opt blocks as appropriate.
+Keep it clean, readable and accurate to the described system flow.`
+
+  const url = baseUrl.replace(/\/$/, '') + '/v1/chat/completions'
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.3,
+      max_tokens: 4096,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: `Create a sequence diagram for: ${description}` },
+      ],
+    }),
+  })
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error(err?.error?.message || `HTTP ${response.status}: ${response.statusText}`)
+  }
+
+  const data = await response.json()
+  const text = data.choices?.[0]?.message?.content || ''
+
+  // Strip markdown fences if model wrapped code anyway
+  return text
+    .replace(/^```[\w]*\n?/m, '')
+    .replace(/```\s*$/m, '')
+    .trim()
+}

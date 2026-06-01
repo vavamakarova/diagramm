@@ -1,0 +1,57 @@
+/**
+ * Encodes PlantUML source for use with plantuml.com server
+ */
+function encode6bit(b) {
+  if (b < 10) return String.fromCharCode(48 + b)
+  b -= 10
+  if (b < 26) return String.fromCharCode(65 + b)
+  b -= 26
+  if (b < 26) return String.fromCharCode(97 + b)
+  b -= 26
+  return b === 0 ? '-' : '_'
+}
+
+function append3bytes(b1, b2, b3) {
+  return (
+    encode6bit((b1 >> 2) & 0x3f) +
+    encode6bit((((b1 & 3) << 4) | (b2 >> 4)) & 0x3f) +
+    encode6bit((((b2 & 0xf) << 2) | (b3 >> 6)) & 0x3f) +
+    encode6bit(b3 & 0x3f)
+  )
+}
+
+export function encodeForPlantUML(str) {
+  const bytes = Array.from(unescape(encodeURIComponent(str)), c => c.charCodeAt(0))
+  let result = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    if (i + 2 === bytes.length) result += append3bytes(bytes[i], bytes[i + 1], 0)
+    else if (i + 1 === bytes.length) result += append3bytes(bytes[i], 0, 0)
+    else result += append3bytes(bytes[i], bytes[i + 1], bytes[i + 2])
+  }
+  return result
+}
+
+export function getPlantUMLUrl(source, format = 'svg') {
+  try {
+    return `https://www.plantuml.com/plantuml/${format}/${encodeForPlantUML(source)}`
+  } catch {
+    return null
+  }
+}
+
+export function getMermaidUrl(source) {
+  try {
+    const payload = JSON.stringify({ code: source, mermaid: { theme: 'default' } })
+    const encoded = btoa(unescape(encodeURIComponent(payload)))
+    return `https://mermaid.ink/svg/${encoded}`
+  } catch {
+    return null
+  }
+}
+
+export function getDiagramUrl(source, notation, format) {
+  if (!source) return null
+  return notation === 'mermaid'
+    ? getMermaidUrl(source)
+    : getPlantUMLUrl(source, format)
+}
